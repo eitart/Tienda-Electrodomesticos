@@ -1,4 +1,5 @@
 import sqlite3
+from pathlib import Path
 
 from datetime import datetime, timezone, timedelta
 
@@ -11,7 +12,7 @@ from werkzeug.security import generate_password_hash,check_password_hash
 
 main = Flask(__name__)
 
-base_name = "datitos.db"
+base_name = str(Path(__file__).resolve().with_name("datitos.db"))
 
 main.config["SECRET_KEY"] = "3l-8R1N-S3-1a C0m3"
 
@@ -163,40 +164,54 @@ def tabla_suministra():
         )
     """)
 
+    columnas = {fila["name"] for fila in conexion.execute("PRAGMA table_info(Suministra)")}
+    if "cantidadPedido" not in columnas:
+        conexion.execute("""
+            ALTER TABLE Suministra ADD COLUMN cantidadPedido INTEGER NOT NULL
+            DEFAULT 1 CHECK (cantidadPedido > 0)
+        """)
+    if "stockAplicado" not in columnas:
+        conexion.execute("""
+            ALTER TABLE Suministra ADD COLUMN stockAplicado INTEGER NOT NULL DEFAULT 0
+        """)
+        # Los pedidos completados antiguos no tenían recepción de stock automática.
+        conexion.execute("UPDATE Suministra SET stockAplicado = 1 WHERE estadoPedido = 'hecho'")
+
     conexion.commit()
     conexion.close()
 
 
-def crear_admin():
+def crear_admins():
+    """Crea los tres administradores sin duplicar usuarios ni cambiar sus contraseñas existentes."""
+    cuentas = [
+        ("14227798", "ElBryanSeLaCome", "Eitan Arturo", "Vargas", "Gironda", "Periferica #34", 15000),
+        ("15679823", "Estaspichi123", "Ivan Wilfredo", "Calle", "Andrade", "Villa Victoria #16", 13000),
+        ("15026785", "Andre123456789", "Alex Andre", "Panduro", "Guzman", "Sopocachi #52", 14000),
+    ]
     conexion = conexion_auto()
+    try:
+        with conexion:
+            for ci, password, nombre, apellidoP, apellidoM, direccion, salario in cuentas:
+                existe = conexion.execute(
+                    "SELECT idEmpleado FROM Empleado WHERE CI = ?", (ci,)
+                ).fetchone()
+                if existe is None:
+                    conexion.execute("""
+                        INSERT INTO Empleado (
+                            CI, password, nombre, apellidoP,
+                            apellidoM, direcciones, salario, idPermiso
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+                    """, (
+                        ci, generate_password_hash(password), nombre, apellidoP,
+                        apellidoM, direccion, salario,
+                    ))
+                else:
+                    conexion.execute(
+                        "UPDATE Empleado SET idPermiso = 1 WHERE CI = ?", (ci,)
+                    )
+    finally:
+        conexion.close()
 
-    empleado = conexion.execute("""
-        SELECT idEmpleado
-        FROM Empleado
-        LIMIT 1
-    """).fetchone()
-
-    if empleado is None:
-        conexion.execute("""
-            INSERT INTO Empleado (
-                CI, password, nombre, apellidoP,
-                apellidoM, direcciones, salario, idPermiso
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            "eitan07",
-            generate_password_hash("ElBryanSeLaCome"),
-            "Eitan Arturo",
-            "Vargas",
-            "Gironda",
-            "por ahisito",
-            4000000,
-            1
-        ))
-
-        conexion.commit()
-
-    conexion.close()
 
 
 tabla_proveedor()
@@ -206,14 +221,39 @@ tabla_empleado()
 tabla_venta()
 tabla_detalle()
 tabla_suministra()
-crear_admin()
+crear_admins()
+
+
+@main.before_request
+def validar_sesion():
+    if "idEmpleado" not in session:
+        return None
+
+    conexion = conexion_auto()
+    try:
+        empleado = conexion.execute("""
+            SELECT nombre, idPermiso
+            FROM Empleado
+            WHERE idEmpleado = ?
+        """, (session["idEmpleado"],)).fetchone()
+    finally:
+        conexion.close()
+
+    if empleado is None:
+        session.clear()
+        flash("Tu sesión ya no es válida. Inicia sesión nuevamente.", "error")
+        return redirect(url_for("login"))
+
+    session["nombre"] = empleado["nombre"]
+    session["idPermiso"] = empleado["idPermiso"]
 
 
 
 @main.context_processor
 def datos_layout():
     return {
-        "nombre_usuario": session.get("nombre", "Usuario")
+        "nombre_usuario": session.get("nombre", "Usuario"),
+        "es_admin": session.get("idPermiso") == 1
     }
 
 
@@ -242,6 +282,7 @@ def login():
             session.clear()
             session["idEmpleado"] = empleado["idEmpleado"]
             session["nombre"] = empleado["nombre"]
+            session["idPermiso"] = empleado["idPermiso"]
 
             return redirect(url_for("perfil"))
 
@@ -269,6 +310,12 @@ def perfil():
         FROM Empleado
         WHERE idEmpleado = ?
     """, (session["idEmpleado"],)).fetchone()
+
+    if empleado is None:
+        conexion.close()
+        session.clear()
+        flash("Tu sesión ya no es válida. Inicia sesión nuevamente.", "error")
+        return redirect(url_for("login"))
 
     resumen = conexion.execute("""
         SELECT
@@ -617,6 +664,7 @@ def proveedores():
     conexion = conexion_auto()
 
     if request.method == "POST":
+        conexion.execute("BEGIN IMMEDIATE")
         accion = request.form["accion"]
 
         if accion == "proveedor":
@@ -647,11 +695,15 @@ def proveedores():
             flash("Proveedor registrado.", "exito")
 
         elif accion == "pedido" or accion == "estado":
-            estado = request.form["estadoPedido"]
 
             if accion == "pedido":
                 idProveedor = request.form.get("idProveedor", type=int)
                 codProducto = request.form.get("codProducto", type=int)
+                cantidad = request.form.get("cantidadPedido", type=int)
+                if cantidad is None or not 1 <= cantidad <= 1000000000:
+                    conexion.close()
+                    flash("La cantidad debe estar entre 1 y 1000000000 unidades.", "error")
+                    return redirect(url_for("proveedores"))
 
                 proveedor = conexion.execute("""
                     SELECT idProveedor
@@ -672,41 +724,55 @@ def proveedores():
 
                 conexion.execute("""
                     INSERT INTO Suministra (
-                        idProveedor, codProducto, estadoPedido
+                        idProveedor, codProducto, estadoPedido, cantidadPedido
                     )
-                    VALUES (?, ?, ?)
+                    VALUES (?, ?, 'espera', ?)
                 """, (
                     idProveedor,
                     codProducto,
-                    estado
+                    cantidad
                 ))
 
                 flash("Pedido registrado.", "exito")
 
             else:
                 idPedido = request.form.get("idSuministra", type=int)
-
+                estado = request.form.get("estadoPedido", "")
+                if estado not in ("hecho", "espera", "cancelado"):
+                    conexion.close()
+                    flash("Selecciona un estado de pedido válido.", "error")
+                    return redirect(url_for("proveedores"))
                 pedido = conexion.execute("""
-                    SELECT idSuministra
-                    FROM Suministra
-                    WHERE idSuministra = ?
+                    SELECT * FROM Suministra WHERE idSuministra = ?
                 """, (idPedido,)).fetchone()
-
                 if pedido is None:
                     conexion.close()
                     flash("El pedido no existe.", "error")
                     return redirect(url_for("proveedores"))
-
+                if pedido["stockAplicado"] and estado != "hecho":
+                    conexion.close()
+                    flash("No se puede revertir un pedido ya completado.", "error")
+                    return redirect(url_for("proveedores"))
+                if estado == "hecho" and not pedido["stockAplicado"]:
+                    producto = conexion.execute(
+                        "SELECT stock FROM Electrodomestico WHERE codProducto = ?",
+                        (pedido["codProducto"],)
+                    ).fetchone()
+                    if producto["stock"] + pedido["cantidadPedido"] > 1000000000:
+                        conexion.close()
+                        flash("El stock superaría el límite permitido.", "error")
+                        return redirect(url_for("proveedores"))
+                    conexion.execute("""
+                        UPDATE Electrodomestico SET stock = stock + ? WHERE codProducto = ?
+                    """, (pedido["cantidadPedido"], pedido["codProducto"]))
+                    flash("Pedido recibido y stock del catálogo actualizado.", "exito")
+                else:
+                    flash("Estado actualizado.", "exito")
                 conexion.execute("""
-                    UPDATE Suministra
-                    SET estadoPedido = ?
+                    UPDATE Suministra SET estadoPedido = ?,
+                        stockAplicado = CASE WHEN ? = 'hecho' THEN 1 ELSE stockAplicado END
                     WHERE idSuministra = ?
-                """, (
-                    estado,
-                    idPedido
-                ))
-
-                flash("Estado actualizado.", "exito")
+                """, (estado, estado, idPedido))
 
         else:
             conexion.close()
@@ -724,11 +790,14 @@ def proveedores():
         SELECT
             s.idSuministra,
             s.estadoPedido,
+            s.cantidadPedido,
+            s.stockAplicado,
             pr.idProveedor,
             pr.nombre || ' ' || pr.apellido AS proveedor,
             p.codProducto,
             p.nombre AS producto,
-            p.marca
+            p.marca,
+            p.stock AS stockActual
         FROM Suministra s
         JOIN proveedor pr ON pr.idProveedor = s.idProveedor
         JOIN Electrodomestico p ON p.codProducto = s.codProducto
@@ -878,7 +947,7 @@ def usuarios():
 
 @main.route("/admin", methods=["GET", "POST"])
 def admin():
-    if session.get("idEmpleado") != 1:
+    if session.get("idPermiso") != 1:
         return redirect(url_for("login"))
 
     conexion = conexion_auto()

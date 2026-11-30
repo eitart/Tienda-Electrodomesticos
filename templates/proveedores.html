@@ -1,6 +1,6 @@
 {% extends "layout.html" %}
 
-{% block titulo %}Proveedores | Mi Portal{% endblock %}
+{% block titulo %}Proveedores | ElectroStore{% endblock %}
 
 {% block main %}
 <div class="mb-8">
@@ -87,24 +87,20 @@
                         {% for producto in productos %}
                             <option value="{{ producto.codProducto }}">
                                 #{{ producto.codProducto }} —
-                                {{ producto.nombre }} / {{ producto.marca }}
+                                {{ producto.nombre }} / {{ producto.marca }} — Stock: {{ producto.stock }}
                             </option>
                         {% endfor %}
                     </select>
                 </label>
 
                 <label class="block text-sm font-medium">
-                    Estado del pedido
-                    <select name="estadoPedido"
-                            class="mt-2 w-full rounded-xl border border-stone-300 bg-stone-50 px-4 py-3 outline-none focus:border-marca dark:border-zinc-700 dark:bg-zinc-950">
-                        <option value="espera">Espera</option>
-                        <option value="hecho">Hecho</option>
-                        <option value="cancelado">Cancelado</option>
-                    </select>
+                    Cantidad solicitada
+                    <input type="number" name="cantidadPedido" min="1" step="1" value="1" required
+                           class="mt-2 w-full rounded-xl border border-stone-300 bg-stone-50 px-4 py-3 outline-none focus:border-marca dark:border-zinc-700 dark:bg-zinc-950">
                 </label>
 
                 <p class="text-xs text-stone-500 dark:text-stone-400">
-                    El estado del pedido no modifica las existencias.
+                    Al marcar el pedido como recibido, las unidades se sumarán al stock del producto seleccionado en el catálogo.
                 </p>
 
                 <button type="submit"
@@ -152,6 +148,8 @@
                     <th class="whitespace-nowrap px-4 py-4">ID producto</th>
                     <th class="px-4 py-4">Producto</th>
                     <th class="px-4 py-4">Marca</th>
+                    <th class="px-4 py-4">Cantidad</th>
+                    <th class="px-4 py-4">Stock actual</th>
                     <th class="px-4 py-4">Estado</th>
                     <th class="px-4 py-4">Actualizar</th>
                 </tr>
@@ -166,6 +164,8 @@
                         <td class="px-4 py-4">#{{ pedido.codProducto }}</td>
                         <td class="px-4 py-4 font-medium">{{ pedido.producto }}</td>
                         <td class="px-4 py-4">{{ pedido.marca }}</td>
+                        <td class="px-4 py-4 font-semibold">{{ pedido.cantidadPedido }}</td>
+                        <td class="px-4 py-4">{{ pedido.stockActual }} disponibles</td>
 
                         <td class="px-4 py-4">
                             <span class="inline-flex rounded-full px-3 py-1 text-xs font-semibold
@@ -188,28 +188,28 @@
                                 <input type="hidden" name="idSuministra"
                                        value="{{ pedido.idSuministra }}">
 
-                                <select name="estadoPedido"
-                                        aria-label="Estado del pedido {{ pedido.idSuministra }}"
-                                        class="rounded-lg border border-stone-300 bg-stone-50 px-3 py-2 outline-none focus:border-marca dark:border-zinc-700 dark:bg-zinc-950">
-
-                                    {% for estado in ['hecho', 'espera', 'cancelado'] %}
-                                        <option value="{{ estado }}"
-                                                {% if pedido.estadoPedido == estado %}selected{% endif %}>
-                                            {{ estado|capitalize }}
-                                        </option>
-                                    {% endfor %}
-                                </select>
-
-                                <button type="submit"
-                                        class="rounded-lg bg-marca px-3 py-2 text-xs font-semibold text-white hover:bg-rose-600">
-                                    Guardar
-                                </button>
+                                {% if pedido.stockAplicado %}
+                                    <span class="text-xs font-semibold text-emerald-400">Pedido completado</span>
+                                {% else %}
+                                    <select name="estadoPedido"
+                                            aria-label="Estado del pedido {{ pedido.idSuministra }}"
+                                            class="rounded-lg border border-stone-300 bg-stone-50 px-3 py-2 outline-none focus:border-marca dark:border-zinc-700 dark:bg-zinc-950">
+                                        {% for estado in ['espera', 'hecho', 'cancelado'] %}
+                                            <option value="{{ estado }}" {% if pedido.estadoPedido == estado %}selected{% endif %}>
+                                                {{ estado|capitalize }}
+                                            </option>
+                                        {% endfor %}
+                                    </select>
+                                    <button type="submit" class="rounded-lg bg-marca px-3 py-2 text-xs font-semibold text-white hover:bg-rose-600">
+                                        Guardar
+                                    </button>
+                                {% endif %}
                             </form>
                         </td>
                     </tr>
                 {% else %}
                     <tr>
-                        <td colspan="8" class="px-5 py-12 text-center text-stone-500">
+                        <td colspan="10" class="px-5 py-12 text-center text-stone-500">
                             No se encontraron pedidos.
                         </td>
                     </tr>
